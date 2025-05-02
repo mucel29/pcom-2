@@ -1,7 +1,7 @@
 CC = gcc
-CFLAGS = -Wall -Werror -std=c11
-COMMON =
-LDFLAGS =
+CFLAGS = -Wall -Werror -std=c11 -g
+COMMON = message.c
+LDFLAGS = -lm
 
 
 all: server subscriber
