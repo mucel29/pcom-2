@@ -2,3 +2,5 @@
 server
 subscriber
 __pycache__
+log*.txt
+commands.txt

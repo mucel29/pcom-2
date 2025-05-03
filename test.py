@@ -301,6 +301,7 @@ def start_and_check_client(server, id, test_id="", restart=False, test=True):
 
   if not outs.startswith("New client C" + id + " connected from"):
     print("Error: server did not print that C" + id + " is connected")
+    print("out was: " + outs)
     success = False
   
   if success and test:
@@ -527,7 +528,7 @@ def run_test_quick_flow(c1, topics):
 
   if not set_procfs_values(True, ["5", "5", "5"]):
     return
-  
+
   if not set_procfs_values(False, ["5", "5", "5"]):
     set_procfs_values(True, rmem)
     return
