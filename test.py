@@ -301,9 +301,8 @@ def start_and_check_client(server, id, test_id="", restart=False, test=True):
 
   if not outs.startswith("New client C" + id + " connected from"):
     print("Error: server did not print that C" + id + " is connected")
-    print("out was: " + outs)
     success = False
-  
+
   if success and test:
     pass_test("c" + id + ("_restart" if restart else "_start") + (f"_{test_id}" if len(test_id)>0 else ""))
 
@@ -599,7 +598,7 @@ def run_test_c2_subscribe_plus_wildcard(c2, topics):
   print("Subscribing C2 to topics " + wildcard)
   if subscribe_to_topic(c2, "", wildcard) == -1:
     return
-  
+
   # generate messages on topics
   run_udp_client(False, topics_to_generate, "sample_wildcard_payloads.json")
 
@@ -616,7 +615,7 @@ def run_test_c2_subscribe_plus_wildcard(c2, topics):
   print("Subscribing C2 to topics " + wildcard)
   if subscribe_to_topic(c2, "", wildcard) == -1:
     return
-  
+
   # generate messages on topics
   topics_to_generate = ["6", "7", "5"]
   run_udp_client(False, topics_to_generate, "sample_wildcard_payloads.json")
@@ -643,7 +642,7 @@ def run_test_c2_subscribe_star_wildcard(c2, topics):
   wildcard = '*/pressure'
   print("Subscribing C2 to topics " + wildcard)
   if subscribe_to_topic(c2, "", wildcard) == -1:
-      return
+    return
 
   # generate messages on topics
   topics_to_generate = ["8", "9", "7"]
@@ -663,7 +662,7 @@ def run_test_c2_subscribe_star_wildcard(c2, topics):
   print("Subscribing C2 to topics " + wildcard)
   if subscribe_to_topic(c2, "", wildcard) == -1:
     return
-    
+
   # generate messages on topics
   topics_to_generate = ["1", "3", "2"]
   run_udp_client(False, topics_to_generate, "sample_wildcard_payloads.json")
@@ -682,7 +681,7 @@ def run_test_c2_subscribe_star_wildcard(c2, topics):
   print("Subscribing C2 to topics " + wildcard)
   if subscribe_to_topic(c2, "", wildcard) == -1:
     return
-    
+
   # generate messages on topics
   topics_to_generate = ["1", "4", "6"]
   run_udp_client(False, topics_to_generate, "sample_wildcard_payloads.json")
@@ -725,7 +724,7 @@ def run_test_c2_subscribe_compound_wildcard(c2, topics):
   wildcard = 'upb/+/100/+'
   print("Subscribing C2 to topics " + wildcard)
   if subscribe_to_topic(c2, "", wildcard) == -1:
-      return
+    return
 
   # generate messages on topics
   topics_to_generate = ["4", "5", "10"]
@@ -744,7 +743,7 @@ def run_test_c2_subscribe_compound_wildcard(c2, topics):
   wildcard = 'upb/+/100/*'
   print("Subscribing C2 to topics " + wildcard)
   if subscribe_to_topic(c2, "", wildcard) == -1:
-      return
+    return
 
   # generate messages on topics
   topics_to_generate = ["9", "10", "0"]
@@ -764,7 +763,7 @@ def run_test_c2_subscribe_compound_wildcard(c2, topics):
   print("Subscribing C2 to topics " + wildcard)
   if subscribe_to_topic(c2, "", wildcard) == -1:
     return
-    
+
   # generate messages on topics
   topics_to_generate = ["4", "5", "10", "0"]
   run_udp_client(False, topics_to_generate, "sample_wildcard_payloads.json")
@@ -784,10 +783,10 @@ def run_test_c2_subscribe_compound_wildcard(c2, topics):
   print("Subscribing C2 to topics " + wildcard)
   if subscribe_to_topic(c2, "", wildcard) == -1:
     return
-    
+
   # generate messages on topics
   run_udp_client(False, topics_to_generate, "sample_wildcard_payloads.json")
-  
+
   # run the checks
   success = success and check_subscriber_output(c2, "2", topics[4].print())
   success = success and check_subscriber_output(c2, "2", topics[5].print())
@@ -811,7 +810,7 @@ def run_test_c2_subscribe_wildcard_set_inclusion(c2, topics):
   print("Subscribing C2 to topics " + wildcards[0])
   if subscribe_to_topic(c2, "", wildcards[0]) == -1:
     return
-    
+
   wildcards.append('upb/precis/100/*')
   print("Subscribing C2 to topics " + wildcards[1])
   if subscribe_to_topic(c2, "", wildcards[1]) == -1:
@@ -838,51 +837,51 @@ def run_test_c2_subscribe_wildcard_set_inclusion(c2, topics):
 
 
 def run_test_c1_unsubscribe_partial(c1, topics):
-    fail_test("c1_unsubscribe_partial")
-    print("Unsubscribing C1 from some topics")
+  fail_test("c1_unsubscribe_partial")
+  print("Unsubscribing C1 from some topics")
 
-    failed = False
-    for topic in topics[unsubscribe_start:unsubscribe_stop]:
-        c1.send_input("unsubscribe " + topic.name)
-        outc1 = c1.get_output_timeout(1)
-        if not outc1.startswith("Unsubscribed from topic"):
-            print("Error: C1 not unsubscribed from a topic")
-            failed = True
-            break
+  failed = False
+  for topic in topics[unsubscribe_start:unsubscribe_stop]:
+    c1.send_input("unsubscribe " + topic.name)
+    outc1 = c1.get_output_timeout(1)
+    if not outc1.startswith("Unsubscribed from topic"):
+      print("Error: C1 not unsubscribed from a topic")
+      failed = True
+      break
 
-    # Generate one message for each topic
-    print("Generating one message for each topic")
-    run_udp_client()
-    
-    # Check that C1 receives all the messages correctly
-    success = True
-    for topic in topics[:unsubscribe_start]:
-        success =  check_subscriber_output(c1, "1", topic.print()) and success
+  # Generate one message for each topic
+  print("Generating one message for each topic")
+  run_udp_client()
 
-    for topic in topics[unsubscribe_stop:]:
-        success =  check_subscriber_output(c1, "1", topic.print()) and success
+  # Check that C1 receives all the messages correctly
+  success = True
+  for topic in topics[:unsubscribe_start]:
+    success =  check_subscriber_output(c1, "1", topic.print()) and success
 
-    if success:
-        pass_test("c1_unsubscribe_partial")
+  for topic in topics[unsubscribe_stop:]:
+    success =  check_subscriber_output(c1, "1", topic.print()) and success
+
+  if success:
+    pass_test("c1_unsubscribe_partial")
 
 def run_test_c1_check_subscriptions(c1,topics):
-    fail_test("c1_check_subscriptions")
-    print("Checking if the subscriptions are still correct when reconnecting")
-    
-    # Generate one message for each topic
-    print("Generating one message for each topic")
-    run_udp_client()
-    
-    # Check that C1 receives all the messages correctly
-    success = True
-    for topic in topics[:unsubscribe_start]:
-        success =  check_subscriber_output(c1, "1", topic.print()) and success
+  fail_test("c1_check_subscriptions")
+  print("Checking if the subscriptions are still correct when reconnecting")
 
-    for topic in topics[unsubscribe_stop:]:
-        success =  check_subscriber_output(c1, "1", topic.print()) and success
+  # Generate one message for each topic
+  print("Generating one message for each topic")
+  run_udp_client()
 
-    if success:
-        pass_test("c1_check_subscriptions")
+  # Check that C1 receives all the messages correctly
+  success = True
+  for topic in topics[:unsubscribe_start]:
+    success =  check_subscriber_output(c1, "1", topic.print()) and success
+
+  for topic in topics[unsubscribe_stop:]:
+    success =  check_subscriber_output(c1, "1", topic.print()) and success
+
+  if success:
+    pass_test("c1_check_subscriptions")
 
 def h2_test():
   """Runs all the tests."""
@@ -903,7 +902,7 @@ def h2_test():
   # start a subscriber C1 and check it is running
   c1, success = run_test_c1_start(server,"1")
 
-  if success:    
+  if success:
     # generate data and check that it isn't received by C1
     run_test_data_unsubscribed(server, c1)
 
@@ -929,7 +928,7 @@ def h2_test():
 
         # send all types of message 30 times in quick succesion and check
         run_test_quick_flow(c1, topics)
-  
+
         # start a subscriber C2 and check it is running
         c2, success = run_test_c2_start(server)
 
@@ -951,16 +950,16 @@ def h2_test():
 
           # stop C2 and check it exits correctly
           success = run_test_c2_stop(server, c2)
-          
+
           # Unsubscribe from some of the topics
           run_test_c1_unsubscribe_partial(c1, topics)
-                    
+
           # Stop C1 and check if it exists correctly
           run_test_c1_stop(server,c1,"2")
-          
+
           # Start C1 and check that it starts properly
           c1, success = run_test_c1_start(server,"2")
-          
+
           # Check if the subscriptions remained correct when moving the client
           run_test_c1_check_subscriptions(c1, topics)
 

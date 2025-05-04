@@ -2,37 +2,38 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
 #include <string.h>
 #include <math.h>
 
 #include <sys/types.h>
 #include <sys/socket.h>
-#include <sys/types.h>
 #include <arpa/inet.h>
-#include <sys/epoll.h>
 
 #include "utils.h"
 
 // strnlen is not standard apparently
-size_t strnlen(const char *s, size_t maxlen) {
-    for (size_t i = 0; i < maxlen; i++) {
+size_t strnlen(const char *s, const size_t max_len) {
+    for (size_t i = 0; i < max_len; i++) {
         if (s[i] == 0) {
             return i;
         }
     }
 
-    return maxlen;
+    return max_len;
 }
 
-int recv_tcp(int sock, char *buffer, size_t size) {
+ssize_t recv_tcp(const int sock, char *buffer, size_t size) {
+    if (buffer == NULL) {
+        return -1;
+    }
+
     char *p = buffer;
-    int recv_bytes = 0;
+    ssize_t recv_bytes = 0;
 
     do {
         recv_bytes = recv(sock, p, size, 0);
         if (recv_bytes < 0) {
-            return -1;
+            return recv_bytes;
         }
 
         p += recv_bytes;
@@ -42,22 +43,17 @@ int recv_tcp(int sock, char *buffer, size_t size) {
     return p - buffer;
 }
 
-int recv_udp(int sock, char *buffer, size_t size, struct sockaddr *from, socklen_t *addr_len) {
+ssize_t recv_udp(const int sock, char *buffer, const size_t size, struct sockaddr *from, socklen_t *addr_len) {
     char *p = buffer;
-
-    LOG("calling recvfrom");
-    int recv_bytes = recvfrom(sock, p, size, 0, from, addr_len);
-    if (recv_bytes < 0) {
-        return -1;
-    }
-
-    return recv_bytes;
+    return recvfrom(sock, p, size, 0, from, addr_len);
 }
 
-int recv_message(int sock, connection_type_t conn_type, message_t *message) {
-    int rc = 0;
+ssize_t recv_message(const int sock, const connection_type_t conn_type, message_t *message) {
+    ssize_t rc = 0;
+
     if (conn_type == CONN_TCP) {
-        LOG("Receiving from a TCP connection")
+        // Read header
+        // len (2b) + source (4b) + port (2b)
         const size_t header_len = sizeof(uint16_t) + sizeof(uint32_t) + sizeof(uint16_t);
         char header[8];
 
@@ -65,16 +61,12 @@ int recv_message(int sock, connection_type_t conn_type, message_t *message) {
         if (rc < header_len) {
             return rc;
         }
-        LOG("Received header");
 
         uint16_t msg_len = ntohs(*(uint16_t *) header);
         uint32_t source_addr = ntohl(*((uint32_t *) (header + sizeof(uint16_t))));
         uint16_t source_port = ntohs(*(uint16_t *) (header + sizeof(uint16_t) + sizeof(uint32_t)));
-        //
-        // msg_len = ntohs(msg_len);
-        // source_addr = ntohl(source_addr);
-        // source_port = ntohs(source_port);
-        LOG("Reading message")
+
+        // Read the full message
         char *buffer = (char *)calloc(msg_len, sizeof(char));
         rc = recv_tcp(sock, buffer, msg_len);
         if (rc < msg_len) {
@@ -82,25 +74,31 @@ int recv_message(int sock, connection_type_t conn_type, message_t *message) {
             return rc;
         }
 
-        LOG("Decoding message");
+        // Decode message
         decode_message(buffer, message);
-        LOG("Decoded message");
+
+        // Add the source and address to the message
         message->source.address = source_addr;
         message->source.port = source_port;
+
         free(buffer);
         return msg_len;
     }
 
     if (conn_type == CONN_UDP) {
-        char buffer[BUFFER_SIZE];
+        // Read the datagram
+        char buffer[BUFFER_SIZE] = {0};
         struct sockaddr_in source;
         socklen_t source_len = sizeof(source);
         rc = recv_udp(sock, buffer, BUFFER_SIZE, (struct sockaddr*) &source, &source_len);
         if (rc < 0) {
             return rc;
         }
-        LOG("received %d bytes", rc);
+
+        // Decode the message
         decode_message(buffer, message);
+
+        // Set source and port
         message->source.address = source.sin_addr.s_addr;
         message->source.port = source.sin_port;
 
@@ -111,29 +109,21 @@ int recv_message(int sock, connection_type_t conn_type, message_t *message) {
     return -1;
 }
 
-void decode_message(char *buffer, message_t *message) {
+void decode_message(const char *buffer, message_t *message) {
+    if (buffer == NULL) {
+        return;
+    }
 
-    char *p = buffer;
-    // LOG("print buffer");
-    // for (int i = 0; i < 63; i++) {
-    //     char c = p[i];
-    //     if (c >= '0' && c <= 'z') {
-    //         printf("%c", c);
-    //     } else {
-    //         printf("%d", c);
-    //     }
-    // }
-    // printf("\n");
+    memset(message, 0, sizeof(message_t));
+    char const *p = buffer;
+
     // Get the topic
-    size_t topic_len = strnlen(p, TOPIC_SIZE);
-    memcpy(message->topic, p, topic_len);
-    // Maybe this isn't needed if message is calloc'd
+    // const size_t topic_len = strnlen(p, TOPIC_SIZE);
+    memcpy(message->topic, p, TOPIC_SIZE);
 
-    LOG("topic size: %ld", topic_len);
-    LOG("TOPIC: %s", message->topic);
     p += TOPIC_SIZE;
+
     // Get payload type
-    LOG("payload type: %d", *p);
     message->payload_type = (uint8_t)*p;
     p++;
 
@@ -144,80 +134,85 @@ void decode_message(char *buffer, message_t *message) {
     uint16_t abs_16;
     float f_val;
     int32_t i_val;
+    size_t s_len;
 
     switch (message->payload_type) {
         case INT:
+            // Read sign + abs value
             sign = *p++;
             memcpy(&abs_32, p, sizeof(uint32_t));
             abs_32 = ntohl(abs_32);
-            p += sizeof(uint32_t);
+
+            // Get final value based on sign
             i_val = (sign ? -1 : 1) * (int32_t) abs_32;
+
+            // Set it as the payload
             memcpy(message->payload, &i_val, sizeof(int32_t));
         break;
         case SHORT_REAL:
+            // Read the abs value
             memcpy(&abs_16, p, sizeof(uint16_t));
             abs_16 = ntohs(abs_16);
-            p += sizeof(uint16_t);
-            f_val = abs_16 / 100.f;
+
+            // Divide by 100.f to get the actual value
+            f_val = (float)abs_16 / 100.f;
+
+            // Set it as the payload
             memcpy(message->payload, &f_val, sizeof(float));
         break;
         case FLOAT:
+            // Read sign + abs value + exp
             sign = *p++;
             memcpy(&abs_32, p, sizeof(uint32_t));
             abs_32 = ntohl(abs_32);
             p += sizeof(uint32_t);
-            exp = *p++;
-            f_val = abs_32 / powf(10, exp);
+            exp = *p;
+
+            // Divide by 10^exp (or abs * 10^-exp)
+            f_val = (float)abs_32 / powf(10, exp);
+
+            // Get signed value
             f_val = sign ? -f_val : f_val;
+
+            // Set it as the payload
             memcpy(message->payload, &f_val, sizeof(float));
         break;
         case STRING:
             // Just copy remaining bytes
-            memcpy(message->payload, p, strlen(p) + 1);
+            s_len = strnlen(p, PAYLOAD_SIZE);
+            memcpy(message->payload, p, s_len);
+            message->payload[s_len] = 0;
         break;
     }
 
 }
 
-int send_tcp(int sock, context_t *ctx, char *buffer, size_t size) {
-    if (ctx == NULL) {
-        char *p = buffer;
-        int sent_bytes = 0;
+ssize_t send_tcp(const int sock, const char *buffer, size_t size) {
+    const char *p = buffer;
+    ssize_t sent_bytes = 0;
 
-        do {
-            sent_bytes = send(sock, p, size, 0);
-            if (sent_bytes < 0) {
-                return -1;
-            }
+    do {
+        sent_bytes = send(sock, p, size, 0);
+        if (sent_bytes < 0) {
+            return sent_bytes;
+        }
 
-            p += sent_bytes;
-            size -= sent_bytes;
-        } while (sent_bytes > 0 && size > 0);
+        p += sent_bytes;
+        size -= sent_bytes;
+    } while (sent_bytes > 0 && size > 0);
 
-        return p - buffer;
-    }
-    if (ctx->send_buffer_pos + ctx->send_buffer_len + size > SEND_BUFFER_SIZE) {
-        LOG("SEND BUFFER OVERFLOW");
-        return -1;
-    }
-    memcpy(ctx->send_buffer + ctx->send_buffer_pos + ctx->send_buffer_len, buffer, size);
-    ctx->send_buffer_len += size;
-
-    struct epoll_event ev;
-    ev.events = EPOLLIN | EPOLLOUT;
-    ev.data.ptr = ctx;
-    LOG("modifying epoll");
-    return epoll_ctl(ctx->epoll_fd, EPOLL_CTL_MOD, sock, &ev);
+    return p - buffer;
 }
 
-int send_message(int sock, context_t *ctx, connection_type_t conn_type, message_t *message) {
-    int rc = 0;
+ssize_t send_message(const int sock, const connection_type_t conn_type, const message_t *message) {
     if (conn_type == CONN_TCP) {
         // Prefix messages with len, source_addr, source_port
         const size_t header_len = sizeof(uint16_t) + sizeof(uint32_t) + sizeof(uint16_t);
+        char buffer[BUFFER_SIZE] = {0};
 
-        char buffer[BUFFER_SIZE];
+        // Encode message
         encode_message(buffer, message);
+
         // Read message length
         uint16_t msg_len;
         memcpy(&msg_len, buffer, sizeof(uint16_t));
@@ -225,31 +220,30 @@ int send_message(int sock, context_t *ctx, connection_type_t conn_type, message_
 
         // Add prefix length
         msg_len += header_len;
-        rc = send_tcp(sock, ctx, buffer, msg_len);
-        LOG("rc = %d", rc);
-        return rc;
-    } else {
-        LOG("UDP sending not implemented.");
+        return send_tcp(sock, buffer, msg_len);
     }
+    // UDP not implemented for sending
 
     return -1;
 }
 
-void encode_message(char *buffer, message_t *message) {
+void encode_message(char *buffer, const message_t *message) {
     // Prefix messages with len, source_addr, source_port
     const size_t header_len = sizeof(uint16_t) + sizeof(uint32_t) + sizeof(uint16_t);
     char *p = buffer + header_len;
 
+    // Copy the source and port to the buffer header
     const uint32_t source_addr = htonl(message->source.address);
     memcpy(buffer + sizeof(uint16_t), &source_addr, sizeof(uint32_t));
 
     const uint16_t source_port = htons(message->source.port);
     memcpy(buffer + sizeof(uint16_t) + sizeof(uint32_t), &source_port, sizeof(uint16_t));
 
+    // Copy topic
     memcpy(p, message->topic, TOPIC_SIZE);
     p += TOPIC_SIZE;
 
-    *p = (uint8_t)message->payload_type;
+    *p = message->payload_type;
     p++;
 
     // Encode payload
@@ -260,43 +254,69 @@ void encode_message(char *buffer, message_t *message) {
     float f_val;
     int32_t i_val;
     float f_abs;
+    size_t s_len;
 
     switch (message->payload_type) {
         case INT:
+            // Get signed value
             i_val = *((int32_t *)message->payload);
+
+            // Get sign
             sign = i_val < 0;
+
+            // Get absolute value
             abs_32 = htonl(abs(i_val));
-            *p = sign;
+
+            // Store them inside the buffer
+            *p = (char)sign;
             p++;
             memcpy(p, &abs_32, sizeof(uint32_t));
             p += sizeof(uint32_t);
         break;
         case SHORT_REAL:
+            // Get value
             f_val = *((float *)message->payload);
+
+            // Multiply by 100
             abs_16 = htons((uint16_t)(f_val * 100));
+
+            // Store it inside the buffer
             memcpy(p, &abs_16, sizeof(uint16_t));
             p += sizeof(uint16_t);
         break;
         case FLOAT:
+            // Get signed value
             f_val = *((float *)message->payload);
+
+            // Get sign
             sign = f_val < 0;
+
+            // Get absolute value
             f_abs = fabsf(f_val);
+
+            // Calculate the exponent to which it must be raised
+            // To get rid of the decimals
             exp = 0;
             while ((f_abs - floorf(f_abs)) > 0 && exp < 10) {
                 f_abs *= 10;
                 exp++;
             }
+
+            // Store them inside the buffer
             abs_32 = htonl((uint32_t)f_abs);
-            *p = sign;
+            *p = (char)sign;
             p++;
             memcpy(p, &abs_32, sizeof(uint32_t));
             p += sizeof(uint32_t);
-            *p = exp;
+            *p = (char)exp;
             p++;
         break;
         case STRING:
-            memcpy(p, message->payload, strlen(message->payload));
-            p += strlen(message->payload);
+            // Copy the payload into the buffer
+            s_len = strnlen(message->payload, PAYLOAD_SIZE);
+            memcpy(p, message->payload, s_len);
+            p[s_len] = 0;
+            p += s_len + 1;
         break;
     }
 
@@ -306,20 +326,20 @@ void encode_message(char *buffer, message_t *message) {
     memcpy(buffer, &payload_len, sizeof(uint16_t));
 }
 
-char *print_message(message_t *message) {
-    static char buffer[BUFFER_SIZE];
-    // Clean buffer
-    memset(buffer, 0, BUFFER_SIZE);
+char *print_message(const message_t *message) {
+    static char buffer[BUFFER_SIZE] = {0};
+    // // Clean buffer
+    // memset(buffer, 0, BUFFER_SIZE);
 
     // Check if source is available
     if (message->source.address > 0) {
         struct in_addr addr;
         addr.s_addr = message->source.address;
         sprintf(buffer, "%s:%d", inet_ntoa(addr), ntohs(message->source.port));
+        strcat(buffer, " - ");
     }
 
     // Add topic
-    strcat(buffer, " - ");
     strcat(buffer, message->topic);
 
     // Add data type and data

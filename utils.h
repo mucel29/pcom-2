@@ -3,7 +3,7 @@
 
 // #define ENABLE_LOGGING
 
-#define MAX_POLL 20
+#define MAX_POLL 10
 #define BUFFER_SIZE 2048
 
 #define DIE(condition, msg, ...) {                                                                         \

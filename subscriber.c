@@ -12,56 +12,55 @@
 
 #include "utils.h"
 #include "message.h"
-#include "pubsub.h"
 
-int main(int argc, const char **argv) {
+int main(const int argc, const char **argv) {
     DIE(argc < 4, "Not enough arguments.\nusage: ./subscriber <ID_CLIENT> <IP_SERVER> <PORT_SERVER>");
     // Disable stdout buffering
     setvbuf(stdout, NULL, _IONBF, BUFSIZ);
 
-    int rc = 0;
+    ssize_t rc = 0;
 
+    // Copy client id
     char client_id[CLIENT_ID_LEN + 1] = {0};
     strcpy(client_id, argv[1]);
+
+    // Parse address from Human readable format
     const char *server_ip_hr = argv[2];
-
-    char filename[100];
-    sprintf(filename, "log_%s.txt", client_id);
-    FILE *f = fopen(filename, "a");
-    setvbuf(f, NULL, _IONBF, BUFSIZ);
-    fprintf(f, "==================================\n");
-
 
     struct in_addr server_ip;
     rc = inet_pton(AF_INET, server_ip_hr, &server_ip.s_addr);
     DIE(rc < 0, "Failed to parse IP address.");
 
-    uint16_t server_port = atoi(argv[3]);
+    // Parse port
 
-    // Create socket and connect to server
+    char *end_arg;
+    const uint16_t server_port = strtol(argv[3], &end_arg, 10);
+    DIE(*end_arg != 0, "Invalid port number");
 
-    LOG("%s connecting to %s:%d\n", client_id, server_ip_hr, server_port);
+    // Create socket
 
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    const int sock = socket(AF_INET, SOCK_STREAM, 0);
     DIE(sock < 0, "Failed to create socket");
 
-    int opt = 1;
+    // Disable Nagle
+
+    const int opt = 1;
     rc = setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(int));
     DIE(rc < 0, "Failed to disable Nagle.");
 
-    struct sockaddr_in server;
-    memset(&server, 0, sizeof(server));
+    // Connect to server
+
+    struct sockaddr_in server = {0};
     server.sin_family = AF_INET;
     server.sin_port = htons(server_port);
     server.sin_addr = server_ip;
 
     rc = connect(sock, (struct sockaddr *)&server, sizeof(server));
     DIE(rc < 0, "Failed to connect to server.");
-    LOG("Connected to %s:%d\n", server_ip_hr, server_port);
 
     // epoll
     struct epoll_event ev;
-    int epoll_fd = epoll_create(2);
+    const int epoll_fd = epoll_create(2);
     DIE(epoll_fd < 0, "Failed to create epoll fd");
 
 
@@ -77,20 +76,9 @@ int main(int argc, const char **argv) {
     rc = epoll_ctl(epoll_fd, EPOLL_CTL_ADD, sock, &ev);
     DIE(rc < 0, "Failed to add server socket to epoll.");
 
-    // Send client ID to server
-    LOG("Sending ID to server...");
-    // message_t *msg = (message_t *)calloc(1, sizeof(message_t));
-    // strcpy(msg->topic, "ID update");
-    // msg->type = ESTABLISH;
-    // msg->payload_type = STRING;
-    // strcpy(msg->payload, client_id);
-    //
-    // rc = send_message(sock, CONN_TCP, msg);
-    // DIE(rc < 0, "Failed to send id to server.");
-    rc = send_tcp(sock, NULL, client_id, CLIENT_ID_LEN);
+    // Send client ID to server (raw string)
+    rc = send_tcp(sock, client_id, CLIENT_ID_LEN);
     DIE(rc < 0, "Failed to send ID to server.");
-
-    LOG("ID sent.");
 
     // Start poll loop
     while (1) {
@@ -103,55 +91,69 @@ int main(int argc, const char **argv) {
             fgets(buff, BUFFER_SIZE, stdin);
             buff[strcspn(buff, "\n")] = 0;
             LOG("stdin: %s", buff);
+
+            // Exit command
             if (strcmp(buff, "exit") == 0) {
-                // Perform exit
                 break;
-            } else {
-                char *p = strtok(buff, " \t");
-                LOG("%s", p);
-                char command[51];
-                strcpy(command, p);
-                p = strtok(NULL, " \t");
-                LOG("%s", p);
-                message_t *msg = (message_t *)calloc(1, sizeof(message_t));
-                strcpy(msg->topic, p);
-                msg->payload_type = INT;
-                uint8_t sign = 0;
-                uint32_t sub = 0;
-
-                if (strcmp(command, "subscribe") == 0) {
-                    sub = 1;
-                } else if (strcmp(command, "unsubscribe") == 0) {
-                    sub = 0;
-                } else {
-                    LOG("Unknown command: %s", command);
-                    continue;
-                }
-
-                memcpy(msg->payload, &sign, sizeof(uint8_t));
-                memcpy(msg->payload + sizeof(uint8_t), &sub, sizeof(uint32_t));
-                rc = send_message(sock, NULL, CONN_TCP, msg);
-                DIE(rc < 0, "Failed to send subscribe request to server.");
-                LOG("%s topic %s", sub ? "Subscribed to" : "Unsubscribed from", msg->topic);
-                printf("%s topic %s\n", sub ? "Subscribed to" : "Unsubscribed from", msg->topic);
-                fprintf(f,"%s topic %s\n", sub ? "Subscribed to" : "Unsubscribed from", msg->topic);
-
             }
+
+            // Other command (only subscribed)
+            char *p = strtok(buff, " \t");
+            char command[51];
+            strcpy(command, p);
+
+            uint8_t sign = 0;
+            uint32_t sub = 0;
+            if (strcmp(command, "subscribe") == 0) {
+                sub = 1;
+            } else if (strcmp(command, "unsubscribe") == 0) {
+                sub = 0;
+            } else {
+                continue;
+            }
+
+            // Here we're sure the command is to subscribe / unsubscribe
+
+            p = strtok(NULL, " \t");
+            if (p == NULL) {
+                // No topic specified
+                continue;
+            }
+
+            message_t *msg = (message_t *)calloc(1, sizeof(message_t));
+
+            // Copy topic
+            strcpy(msg->topic, p);
+
+            // Set subscribe payload
+            msg->payload_type = INT;
+
+            // Copy subscribe payload
+            memcpy(msg->payload, &sign, sizeof(uint8_t));
+            memcpy(msg->payload + sizeof(uint8_t), &sub, sizeof(uint32_t));
+
+            // Send subscribe request
+            rc = send_message(sock, CONN_TCP, msg);
+            DIE(rc < 0, "Failed to send subscribe request to server.");
+
+            printf("%s topic %s\n", sub ? "Subscribed to" : "Unsubscribed from", msg->topic);
         } else {
             // Socket message: topic update
             if (ev.events & EPOLLIN) {
+
+                // Read the incoming message
                 message_t *msg = (message_t *)calloc(1, sizeof(message_t));
                 rc = recv_message(sock, CONN_TCP, msg);
                 DIE(rc < 0, "Failed to receive message.");
+
+                // Server closed the socket (or crashed)
                 if (rc == 0) {
-                    LOG("Server disconnected.");
-                    fprintf(f, "disconnect.\n");
                     break;
                 }
+
+                // Print the received message
                 char *s_msg = print_message(msg);
-                LOG("%s", s_msg);
                 printf("%s\n", s_msg);
-                fprintf(f, "%s\n", s_msg);
                 free(msg);
             }
         }
@@ -159,5 +161,4 @@ int main(int argc, const char **argv) {
     }
 
     close(sock);
-    fclose(f);
 }
